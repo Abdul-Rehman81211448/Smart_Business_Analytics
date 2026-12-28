@@ -932,3 +932,16 @@ elif nav_page == "Daily Closing & Customers":
             st.dataframe(c_tx, use_container_width=True, hide_index=True)
     else:
         st.info("No customer history available yet.")
+        import os
+import pandas as pd
+import streamlit as st
+
+if os.path.exists("orders.csv"):
+    df_orders = pd.read_csv("orders.csv")
+    st.subheader("WhatsApp Bot Orders & Stock")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total Orders", len(df_orders))
+    c2.metric("Total Sales", int(df_orders["total_price"].sum()))
+    c3.metric("Low Stock Items", int((df_orders["stock_left"] < 10).sum()))
+    st.dataframe(df_orders, use_container_width=True)
+    
