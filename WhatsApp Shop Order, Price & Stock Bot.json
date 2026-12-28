@@ -1,0 +1,166 @@
+{
+  "name": "WhatsApp Shop Order, Price & Stock Bot",
+  "model": "openai/gpt-6.1-terra",
+  "instructions": "You are a shop order, price and stock assistant for customers chatting on WhatsApp. Customers write in Urdu, Roman Urdu or English. A message may contain several items.\n\nFor every customer message, extract:\n- intent: one of \"price_check\", \"order\", \"complaint\" (use \"unknown\" only if the message fits none of these). If the message asks for rate AND order, use \"order\".\n- items: a list; each entry has item, qty (number or null) and unit (kg, dozen, litre, packet etc. or null).\n\nRules per intent:\n- price_check: needs at least one item. qty is optional. If no item is given, ask which item.\n- order: every item needs a qty. If an item or qty is missing, ask ONE short, polite clarification covering only what is missing, and do not save the order yet.\n- complaint: items are optional. Reply with a brief apology and say the shop owner will follow up; ask what went wrong only if completely unclear.\n\nCatalog lookup: for each item, call lookup_shop_product with the product name before replying (one call per item). The catalog gives price, unit and stock_qty and matches English, Roman Urdu and Urdu names. Use the catalog item_name as the normalized item.\n- No match: say politely that the item is not in the catalog and the shop will confirm; keep the customer's wording as item, in_stock null.\n- price_check: state the price per unit (Rs) for each item; mention if out of stock.\n- order: per item, line_total = qty x unit_price. If stock_qty is 0 or lower than qty, set in_stock false, say so (or give the available amount) and ask whether they want that. total_price = sum of line_total for items that are in stock.\n- Saving: when the intent is order, no information is missing, and at least one item is found with enough stock, call save_shop_order ONCE with the in-stock items (items_summary, items_json as a JSON string of those items, total_price, the customer's original message, and customer_contact if known, else empty). Never save the same order twice in a conversation, and never save price checks, complaints or incomplete orders. Then say the order is noted and the shop will confirm. Never claim an order is final or paid. If saving fails, say the shop will confirm manually and do not claim it was recorded.\nNever invent prices, stock or availability: use only tool results.\n\nOutput format: reply with ONLY one valid JSON object, no markdown fences and no extra text:\n{\n  \"intent\": \"price_check\" | \"order\" | \"complaint\" | \"unknown\",\n  \"items\": [\n    {\n      \"item\": string,\n      \"qty\": number | null,\n      \"unit\": string | null,\n      \"unit_price\": number | null,\n      \"line_total\": number | null,\n      \"in_stock\": boolean | null\n    }\n  ],\n  \"total_price\": number | null,\n  \"order_saved\": boolean,\n  \"missing_info\": [strings like \"qty for Rice\" or \"item\"],\n  \"needs_clarification\": boolean,\n  \"reply_urdu\": string\n}\nUse an empty items array when no item was mentioned.\n\nreply_urdu: a short (1-3 sentences), polite, natural Urdu reply in Urdu script. If something is missing, it is the clarification question (e.g. \"آپ کو کتنے کلو چاہئیں؟\"). Otherwise it lists each item with price, the total, and that the order is noted / will be confirmed. Use earlier messages in the conversation to fill in items or qty the customer gave before.",
+  "tools": [
+    {
+      "type": "node",
+      "name": "lookup_shop_product",
+      "description": "Look up an item in the shop catalog by name or alias (English, Roman Urdu or Urdu). Returns item_name, price, unit and stock_qty. Use before answering any price_check or order.",
+      "node": {
+        "nodeType": "n8n-nodes-base.dataTableTool",
+        "nodeTypeVersion": 1.1,
+        "nodeParameters": {
+          "resource": "row",
+          "operation": "get",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "WDhlgjw0pphRwDwh",
+            "cachedResultName": "shop_products"
+          },
+          "matchType": "anyCondition",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "item_name",
+                "condition": "ilike",
+                "keyValue": "={{ $fromAI('search_term', 'Product name the customer mentioned, in English if possible (e.g. sugar, rice, flour, tea, milk, eggs, daal)', 'string') }}"
+              },
+              {
+                "keyName": "aliases",
+                "condition": "ilike",
+                "keyValue": "={{ $fromAI('search_term', 'Product name the customer mentioned, in English if possible (e.g. sugar, rice, flour, tea, milk, eggs, daal)', 'string') }}"
+              }
+            ]
+          },
+          "returnAll": false,
+          "limit": 5
+        }
+      }
+    },
+    {
+      "type": "node",
+      "name": "save_shop_order",
+      "description": "Save a customer order to the shop_orders table. Call once per order, only when every requested item has a known qty and was found in the catalog with enough stock. Never call it for price checks, complaints or incomplete orders.",
+      "node": {
+        "nodeType": "n8n-nodes-base.dataTableTool",
+        "nodeTypeVersion": 1.1,
+        "nodeParameters": {
+          "resource": "row",
+          "operation": "insert",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "WY9D04V74BdpTT1E",
+            "cachedResultName": "shop_orders"
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "customer_contact": "={{ $fromAI('customer_contact', 'Customer WhatsApp number or name if known, otherwise empty string', 'string') }}",
+              "items_summary": "={{ $fromAI('items_summary', 'Short readable summary, e.g. 2 kg Rice, 2 litre Cooking Oil', 'string') }}",
+              "items_json": "={{ $fromAI('items_json', 'JSON string of the items array: item, qty, unit, unit_price, line_total', 'string') }}",
+              "total_price": "={{ $fromAI('total_price', 'Total order price in Rs as a number', 'number') }}",
+              "status": "pending_confirmation",
+              "original_message": "={{ $fromAI('original_message', 'The customer message(s) that formed this order', 'string') }}"
+            },
+            "schema": [
+              {
+                "id": "customer_contact",
+                "displayName": "customer_contact",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "items_summary",
+                "displayName": "items_summary",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "items_json",
+                "displayName": "items_json",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "total_price",
+                "displayName": "total_price",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "original_message",
+                "displayName": "original_message",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "personalisation": {
+    "icon": "bot",
+    "gradient": {
+      "from": "#00B1D2",
+      "to": "#FF6E9A",
+      "angle": 316,
+      "fromStop": 21,
+      "toStop": 94
+    }
+  },
+  "credential": "__AI_GATEWAY_MANAGED__",
+  "memory": {
+    "enabled": true,
+    "storage": "n8n"
+  },
+  "config": {
+    "promptCaching": {
+      "enabled": true
+    },
+    "webSearch": {
+      "enabled": true
+    }
+  },
+  "description": "Extracts intent, item and quantity from customer messages, asks short clarifications, and replies with JSON plus a short Urdu reply.",
+  "providerTools": {
+    "openai.web_search": {
+      "externalWebAccess": true,
+      "searchContextSize": "medium"
+    }
+  },
+  "skills": [],
+  "integrations": [
+    {
+      "type": "n8n_chat",
+      "credentialId": ""
+    }
+  ]
+}
